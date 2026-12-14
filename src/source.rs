@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, hash_map};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, mpsc};
 
 use anyhow::Result;
@@ -119,18 +119,24 @@ thread_local! {
     static BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn load(dir: &Path) -> Result<Transcripts> {
-    anyhow::ensure!(
-        dir.is_dir(),
-        "transcript directory not found: {}",
-        dir.display()
-    );
+/// Reads every transcript under `dirs`. A file reached through more than one of them (nested or
+/// repeated directories) is read once; calls are deduplicated across files either way.
+pub fn load(dirs: &[PathBuf]) -> Result<Transcripts> {
+    for dir in dirs {
+        anyhow::ensure!(
+            dir.is_dir(),
+            "transcript directory not found: {}",
+            dir.display()
+        );
+    }
 
-    let files: Vec<PathBuf> = WalkDir::new(dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
+    let mut seen = FxHashSet::default();
+    let files: Vec<PathBuf> = dirs
+        .iter()
+        .flat_map(|dir| WalkDir::new(dir).into_iter().filter_map(|e| e.ok()))
         .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "jsonl"))
         .map(|e| e.into_path())
+        .filter(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())))
         .collect();
 
     // merged as each transcript is parsed: on a cold cache, this thread works while the rest wait on the disk
@@ -496,6 +502,26 @@ mod tests {
         assert_eq!(turn.tokens.get(Category::Output), 1480);
         assert_eq!(turn.tokens.get(Category::CacheRead), 216_747);
         assert!(turn.agent.is_none(), "main thread's copy is kept");
+    }
+
+    #[test]
+    fn several_dirs_are_read_and_overlaps_once() {
+        let root = std::env::temp_dir().join(format!("sip-dirs-{}", std::process::id()));
+        let (host, boxed) = (root.join("host/p"), root.join("box/claude/projects/w"));
+        fs::create_dir_all(&host).unwrap();
+        fs::create_dir_all(&boxed).unwrap();
+        fs::write(host.join("a.jsonl"), call(None, 5)).unwrap();
+        let other = call(None, 7).replace("msg_1", "msg_2");
+        fs::write(boxed.join("b.jsonl"), other).unwrap();
+
+        let dirs = [root.join("host"), root.join("box"), root.join("box/claude")];
+        let data = load(&dirs);
+        fs::remove_dir_all(&root).unwrap();
+
+        let data = data.unwrap();
+        let mut out: Vec<_> = data.turns.iter().map(|t| t.tokens.get(Category::Output)).collect();
+        out.sort();
+        assert_eq!(out, [5, 7]);
     }
 
     #[test]

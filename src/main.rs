@@ -59,9 +59,10 @@ struct Cli {
     #[arg(short = 'n', long, default_value_t = 30)]
     limit: usize,
 
-    /// Claude Code transcript directory [default: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects]
+    /// Claude Code transcript directory, searched recursively; repeat to read several
+    /// [default: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects]
     #[arg(long, value_hint = clap::ValueHint::DirPath)]
-    dir: Option<PathBuf>,
+    dir: Vec<PathBuf>,
 
     /// Disable colors
     #[arg(long)]
@@ -92,8 +93,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let dir = cli.dir.clone().unwrap_or_else(source::default_dir);
-    let data = source::load(&dir)?;
+    let dirs = if cli.dir.is_empty() {
+        vec![source::default_dir()]
+    } else {
+        cli.dir.clone()
+    };
+    let data = source::load(&dirs)?;
     source::remember_models(&data);
 
     let since = cli
@@ -108,7 +113,8 @@ fn main() -> Result<()> {
         .transpose()?;
 
     if data.turns.is_empty() {
-        bail!("no token usage found in {}", dir.display());
+        let dirs: Vec<_> = dirs.iter().map(|d| d.display().to_string()).collect();
+        bail!("no token usage found in {}", dirs.join(", "));
     }
 
     // a session belongs to the project it was started in, as with --by project, even after a `cd`
@@ -248,7 +254,7 @@ fn model_candidates() -> Vec<CompletionCandidate> {
     let models = match source::cached_models() {
         Some(models) => models,
         None => {
-            let Ok(data) = source::load(&source::default_dir()) else {
+            let Ok(data) = source::load(&[source::default_dir()]) else {
                 return Vec::new();
             };
             source::remember_models(&data);

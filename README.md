@@ -42,7 +42,8 @@ sip --cal --since 2026-01-01
 week (`mon`..`sun`, the most recent one) or a relative span (`12h`, `7d`, `2w`).
 
 Transcripts are read from `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`; override with
-`--dir`. See `sip --help` for all options.
+`--dir`, which can be given more than once to read several directories in one run. See
+`sip --help` for all options.
 
 ### Keeping transcripts
 
@@ -69,8 +70,12 @@ rsync -a ~/.claude/projects/ ~/claude-archive/projects/
 sip --dir ~/claude-archive/projects
 ```
 
-API calls are deduplicated across all transcripts under `--dir`, so a session copied into
-it twice still counts once.
+API calls are deduplicated across all transcripts under every `--dir`, so a session copied into
+the archive twice, or present both in the archive and in `~/.claude/projects`, still counts once:
+
+```zsh
+sip --dir ~/.claude/projects --dir ~/claude-archive/projects
+```
 
 ### Shell completions
 
